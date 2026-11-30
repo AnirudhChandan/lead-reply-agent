@@ -1,0 +1,12 @@
+{
+  "name": "lead-reply-agent",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-11-25",
+  "assets": { "directory": "./public" },
+  "ai": { "binding": "AI" },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "lead-reply-agent", "database_id": "b086d099-9f32-487e-b91c-1387f4b03b2c", "migrations_dir": "migrations" }
+  ],
+  "triggers": { "crons": ["* * * * *"] },
+  "vars": { "NUDGE_AFTER_SECONDS": "120", "RATE_LIMIT_PER_MIN": "6", "MAX_MESSAGES_PER_LEAD": "30" }
+}

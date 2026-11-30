@@ -1,0 +1,14 @@
+{
+  "name": "lead-reply-agent",
+  "description": "Demo: an AI agent that replies to real-estate leads (fictional business).",
+  "scripts": {
+    "dev": "wrangler d1 migrations apply DB --local && wrangler dev",
+    "eval": "node eval/run.mjs",
+    "deploy": "wrangler d1 migrations apply DB --remote && wrangler deploy"
+  },
+  "type": "module",
+  "devDependencies": {
+    "wrangler": "^4.169.1"
+  },
+  "private": true
+}

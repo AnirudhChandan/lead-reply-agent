@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Owner view – Kafal Ridge demo</title>
+<meta name="description" content="Every lead the demo agent talked to: details, score, full chat and a log of each decision.">
+<meta name="theme-color" content="#1f2d29">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anek+Devanagari:wdth,wght@75..100,400..700&family=Anek+Latin:wdth,wght@75..100,400..700&display=swap">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body class="owner-page">
+<p class="demo-strip">Demo with a made-up business. Anyone with the link sees these chats. <a href="/">Chat as a lead</a></p>
+<header class="owner-head">
+  <h1><span translate="no">Kafal Ridge</span> leads</h1>
+  <p id="counts" class="counts" aria-live="polite"></p>
+</header>
+<div id="owner" class="owner">
+  <div class="list">
+    <section id="waiting" class="waiting" hidden aria-labelledby="waiting-h">
+      <h2 id="waiting-h">Waiting for a person</h2>
+      <ul class="leads"></ul>
+    </section>
+    <section aria-labelledby="all-h">
+      <h2 id="all-h">All leads</h2>
+      <ul id="leads" class="leads"></ul>
+      <p id="empty" class="empty" hidden>No leads yet. <a href="/">Chat as a lead</a> and your chat shows up here within seconds.</p>
+    </section>
+  </div>
+  <section id="detail" class="detail" hidden aria-live="polite"></section>
+</div>
+<script type="module">
+const $ = (s) => document.querySelector(s);
+const FIELDS = [['need', 'Wants'], ['budget', 'Budget'], ['timeline', 'Buying when'], ['location', 'Lives in'], ['call_time', 'Best time to call'], ['name', 'Name']];
+const REASON = { asked: 'Asked for a person', angry: 'Lead is upset', unsure: 'Agent was unsure', cap: 'Hit the message cap' };
+const LANG = { en: 'English', hi: 'Hindi', hinglish: 'Hinglish' };
+const PATH = {
+  model: 'Answered by the model',
+  injection_blocked: 'Blocked: tried to change the agent’s rules',
+  angry: 'Handed to a person: lead is upset',
+  asked_human: 'Handed to a person: lead asked for one',
+  with_human: 'Not answered: a person owns this chat',
+  rate_limited: 'Not answered: too many messages in a minute',
+  capped: 'Handed to a person: chat hit the message cap',
+  duplicate: 'Ignored: the same delivery arrived twice',
+  model_error: 'Model call failed: handed to a person',
+  invalid_output: 'Model’s answer failed the schema check: handed to a person',
+  nudge: 'Follow-up sent after the lead went quiet',
+};
+const el = (tag, cls, text) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+};
+const rtf = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
+function ago(ms) {
+  const s = (ms - Date.now()) / 1000;
+  for (const [unit, size] of [['day', 86400], ['hour', 3600], ['minute', 60]]) if (Math.abs(s) >= size) return rtf.format(Math.round(s / size), unit);
+  return 'just now';
+}
+const displayName = (l) => l.name || `Visitor ${l.id.slice(-4)}`;
+const cap = (s) => s[0].toUpperCase() + s.slice(1);
+
+function leadRow(l) {
+  const li = el('li');
+  const a = el('a', 'lead-row');
+  a.href = `#${l.id}`;
+  if (location.hash.slice(1) === l.id) a.setAttribute('aria-current', 'true');
+  a.append(el('span', `temp ${l.score}`), el('span', 'lead-name', displayName(l)), el('span', 'lead-when', ago(l.last_at)));
+  const f = el('span', 'lead-fields');
+  f.append(el('span', `chip ${l.score}`, cap(l.score)));
+  for (const [k] of FIELDS.slice(0, 4)) if (l[k]) f.append(el('span', 'chip', l[k]));
+  a.append(f, el('span', 'lead-last', l.last_text));
+  if (l.status === 'handoff') a.append(el('span', 'lead-flag', `Waiting: ${REASON[l.handoff_reason] ?? 'needs a person'}`));
+  else if (l.booked_label) a.append(el('span', 'lead-flag booked', `Call booked: ${l.booked_label}`));
+  li.append(a);
+  return li;
+}
+
+let counts = '';
+async function loadList() {
+  const leads = await fetch('/api/leads').then((r) => r.json());
+  const waiting = leads.filter((l) => l.status === 'handoff');
+  const n = (x) => x.length;
+  $('#counts').replaceChildren(
+    ...[[n(leads), 'lead', 'leads'], [n(leads.filter((l) => l.score === 'hot')), 'hot', 'hot'], [n(waiting), 'waiting for a person', 'waiting for a person'], [n(leads.filter((l) => l.booked_slot)), 'call booked', 'calls booked']].map(([v, one, many]) => {
+      const s = el('span');
+      s.append(el('b', '', v), ` ${v === 1 ? one : many}`);
+      return s;
+    }),
+  );
+  $('#waiting').hidden = !waiting.length;
+  $('#waiting ul').replaceChildren(...waiting.map(leadRow));
+  $('#leads').replaceChildren(...leads.map(leadRow));
+  $('#empty').hidden = leads.length > 0;
+  const sig = leads.map((l) => l.id + l.message_count).join();
+  if (sig !== counts) { counts = sig; loadDetail(); }
+}
+
+function trail(turn) {
+  const d = el('details', 'trail');
+  const s = el('summary');
+  const flagged = turn.path !== 'model' || turn.decided.blocked_figures || turn.decided.slot_rejected;
+  if (flagged) d.classList.add('flagged');
+  s.append(el('b', '', 'Agent log: '), PATH[turn.path] ?? turn.path, turn.ms ? ` (${(turn.ms / 1000).toFixed(1)} s)` : '');
+  d.append(s);
+  const dl = el('dl');
+  const row = (k, v) => dl.append(el('dt', '', k), el('dd', '', v));
+  const saw = turn.saw;
+  const known = Object.keys(saw.known ?? {});
+  row('Saw', saw.note ?? `“${saw.text}” in ${LANG[saw.lang] ?? saw.lang}. Already knew: ${known.join(', ') || 'nothing'}.` +
+    (saw.booked ? ` Call already booked.` : saw.free_slots ? ` ${saw.free_slots.length} free call slots.` : ''));
+  const dec = turn.decided, out = dec.model;
+  const parts = [];
+  if (out) {
+    const newly = FIELDS.filter(([k]) => out[k] && out[k] !== saw.known?.[k]).map(([k, label]) => `${label} = ${out[k]}`);
+    parts.push(newly.length ? `Noted ${newly.join('; ')}.` : 'No new details.');
+    if (out.handoff !== 'none') parts.push(`Hand off (${REASON[out.handoff]?.toLowerCase()}).`);
+    if (dec.booked) parts.push(`Booked ${dec.booked}.`);
+    if (dec.slot_rejected) parts.push(`Model picked “${dec.slot_rejected}”, which isn't a free slot, so it was rejected.`);
+    if (dec.blocked_figures) parts.push(`Reply had figures not in the facts (${dec.blocked_figures.join(', ')}), so it was replaced with a safe answer.`);
+    if (dec.neurons) parts.push(`Cost: ${dec.neurons.toFixed(1)} neurons (free tier).`);
+  } else {
+    parts.push(dec.note ?? dec.error ?? (dec.raw ? 'Model output did not match the schema.' : 'Rule-based reply; the model was not called.'));
+  }
+  row('Decided', parts.join(' '));
+  row('Sent', turn.sent ?? 'Nothing');
+  d.append(dl);
+  return d;
+}
+
+async function loadDetail() {
+  const id = location.hash.slice(1);
+  const box = $('#detail');
+  $('#owner').classList.toggle('showing', !!id);
+  document.querySelectorAll('.lead-row').forEach((a) => a.setAttribute('aria-current', String(a.hash === `#${id}`)));
+  if (!id) { box.hidden = true; return; }
+  const res = await fetch(`/api/leads/${encodeURIComponent(id)}`);
+  if (!res.ok) { box.hidden = true; return; }
+  const { lead: l, messages, turns } = await res.json();
+  const open = new Set([...box.querySelectorAll('details[open]')].map((d) => d.dataset.turn));
+  const back = el('a', 'back', 'All leads');
+  back.href = '#';
+  const head = el('div', 'detail-head');
+  head.append(el('h2', '', displayName(l)), el('span', `chip ${l.score}`, `${cap(l.score)} lead`));
+  const dl = el('dl', 'facts');
+  const fact = (k, v) => {
+    const div = el('div');
+    div.append(el('dt', '', k), el('dd', v ? '' : 'unknown', v || 'Not yet'));
+    dl.append(div);
+  };
+  for (const [k, label] of FIELDS) fact(label, l[k]);
+  fact('Call booked', l.booked_label && `${l.booked_label} IST`);
+  fact('Language', LANG[l.language]);
+  fact('Status', l.status === 'handoff' ? `With a person: ${REASON[l.handoff_reason]?.toLowerCase()}` : 'Agent is handling it');
+
+  const byMsg = new Map();
+  for (const t of turns) if (t.msg_id) byMsg.set(t.msg_id, [...(byMsg.get(t.msg_id) ?? []), t]);
+  const nudges = turns.filter((t) => t.path === 'nudge');
+  const ol = el('ol', 'transcript');
+  const addTrail = (t) => {
+    const d = trail(t);
+    d.dataset.turn = t.id;
+    d.open = open.has(String(t.id));
+    ol.append(d);
+  };
+  for (const m of messages) {
+    const li = el('li', `msg ${m.role}`, m.text);
+    const t = el('time', '', new Date(m.created_at).toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }));
+    li.append(t);
+    ol.append(li);
+    if (m.role === 'lead') {
+      for (const turn of byMsg.get(m.msg_id) ?? []) if (!turn.sent) addTrail(turn);
+    } else {
+      const turn = m.reply_to ? byMsg.get(m.reply_to)?.find((x) => x.sent) : nudges.shift();
+      if (turn) addTrail(turn);
+    }
+  }
+  box.replaceChildren(back, head, dl, el('h3', 'sr-only', 'Conversation'), ol);
+  box.hidden = false;
+}
+
+addEventListener('hashchange', () => { loadDetail(); if (innerWidth < 960) scrollTo(0, 0); });
+loadList();
+setInterval(() => !document.hidden && loadList(), 8000);
+</script>
+</body>
+</html>
