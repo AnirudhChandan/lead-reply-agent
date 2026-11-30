@@ -16,6 +16,12 @@ export const SCHEMA = {
   required: ['reply', ...FIELDS, 'book_slot', 'handoff'],
 };
 
+// Per request, book_slot may only be "none" or a slot that is free right now, so the model can't pick anything else.
+const schemaFor = (slots) => ({
+  ...SCHEMA,
+  properties: { ...SCHEMA.properties, book_slot: { type: 'string', enum: ['none', ...slots.map((s) => s.label)] } },
+});
+
 export function matches(schema, v) {
   if (schema.type === 'object')
     return !!v && typeof v === 'object' && schema.required.every((k) => matches(schema.properties[k], v[k]));
@@ -109,7 +115,6 @@ const slotFmt = new Intl.DateTimeFormat('en-IN', {
   timeZone: 'Asia/Kolkata', weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true,
 });
 export const slotLabel = (iso) => slotFmt.format(new Date(iso));
-const norm = (s) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
 
 // ponytail: fixed 3 slots a day for the next 3 days; a real client would read their calendar here.
 export function freeSlots(now, taken) {
@@ -137,7 +142,7 @@ function systemPrompt({ lead, lang, slots, booked, now }) {
 Your jobs:
 1. Answer questions using ONLY the FACTS below. If something is not in the FACTS (an unlisted price, discounts, loan rates, legal matters, a specific unit), say plainly that you don't have that detail and offer a call with the sales team. Never guess or invent a number, price, offer, date or availability.
 2. Qualify the lead gently, one or two questions per message: what they need (2 BHK or 3 BHK, to live in or invest), budget, when they plan to buy, where they live now, and the best time to call. Ask their name once if unknown. Never ask again for something already known.
-3. When they want a call, offer two or three of the free slots below. When they clearly pick one, copy that slot's exact text into book_slot (otherwise ""). Never say a call is booked yourself; the system confirms bookings.
+3. When they want a call, offer two or three of the free slots below. When they clearly pick one, copy that slot's exact text into book_slot; otherwise book_slot is "none". Never say a call is booked yourself; the system confirms bookings.
 4. handoff: "asked" if they want to chat with a human, person or manager right now (asking for a phone call or callback is NOT a handoff: offer call slots, that is how they reach the team); "angry" if they are upset, complaining or abusive; "unsure" if, after one clarifying question, you still can't tell what they want, or it is a complaint, legal or money matter the FACTS don't cover; otherwise "none".
 
 Rules:
@@ -148,7 +153,7 @@ Rules:
 - name, need, budget, timeline, location, call_time: what the lead has told you so far, a few words each, "" if unknown. Use the lead's own figures; don't convert or round them.
 
 Known so far: ${JSON.stringify(known(lead))}
-${booked ? `Call already booked: ${slotLabel(booked)} IST` : `Free call slots (IST): ${slots.map((s) => s.label).join(' | ')}`}
+${booked ? `Call already booked: ${slotLabel(booked)} IST. Only if they ask to move it, free slots are:` : 'Free call slots (IST):'} ${slots.map((s) => s.label).join(' | ')}
 Today: ${today}
 
 FACTS:
@@ -220,8 +225,9 @@ export async function handleMessage(env, { leadId, msgId, text, now = Date.now()
   const booked = taken.find((b) => b.lead_id === leadId)?.slot;
   const slots = freeSlots(now, taken.map((b) => b.slot));
   const history = (await db.prepare('SELECT role, text FROM messages WHERE lead_id = ? ORDER BY id DESC LIMIT 12').bind(leadId).all()).results.reverse();
-  Object.assign(saw, { free_slots: booked ? [] : slots.map((s) => s.label), booked: booked ? slotLabel(booked) : null, history: history.length });
+  Object.assign(saw, { free_slots: slots.map((s) => s.label), booked: booked ? slotLabel(booked) : null, history: history.length });
 
+  const schema = schemaFor(slots);
   let r;
   try {
     r = await env.AI.run(MODEL, {
@@ -229,7 +235,7 @@ export async function handleMessage(env, { leadId, msgId, text, now = Date.now()
         { role: 'system', content: systemPrompt({ lead, lang, slots, booked, now }) },
         ...history.map((m) => ({ role: m.role === 'lead' ? 'user' : 'assistant', content: m.text })),
       ],
-      response_format: { type: 'json_schema', json_schema: SCHEMA },
+      response_format: { type: 'json_schema', json_schema: schema },
       temperature: 0.2,
       max_completion_tokens: 600,
       chat_template_kwargs: { enable_thinking: false },
@@ -238,7 +244,7 @@ export async function handleMessage(env, { leadId, msgId, text, now = Date.now()
     return done('model_error', SAY.error[lang], { decided: { error: String(e).slice(0, 300) }, set: { status: 'handoff', handoff_reason: 'unsure' } });
   }
   const out = parseOutput(r);
-  if (!matches(SCHEMA, out))
+  if (!matches(schema, out))
     return done('invalid_output', SAY.unsure[lang], { decided: { raw: out ?? r }, set: { status: 'handoff', handoff_reason: 'unsure' } });
 
   const decided = { model: out, neurons: r.usage?.neurons };
@@ -256,23 +262,20 @@ export async function handleMessage(env, { leadId, msgId, text, now = Date.now()
   if (out.handoff !== 'none') {
     Object.assign(set, { status: 'handoff', handoff_reason: out.handoff });
     reply = SAY[out.handoff === 'asked' ? 'handoff' : out.handoff][lang];
-  } else if (out.book_slot.trim()) {
-    const slot = slots.find((s) => norm(s.label) === norm(out.book_slot));
-    if (slot) {
-      try {
-        await db.batch([
-          db.prepare('DELETE FROM bookings WHERE lead_id = ?').bind(leadId),
-          db.prepare('INSERT INTO bookings (slot, lead_id, created_at) VALUES (?, ?, ?)').bind(slot.iso, leadId, now),
-        ]);
-        decided.booked = slot.label;
-        reply += `\n\n📅 ${SAY.booked[lang]} ${slot.label} IST`;
-      } catch {
-        // someone else took the slot between our read and insert
-      }
-    }
-    if (!decided.booked) {
-      decided.slot_rejected = out.book_slot;
-      reply = `${SAY.slotTaken[lang]}\n${slots.map((s) => `• ${s.label}`).join('\n')}`;
+  } else if (out.book_slot !== 'none') {
+    const slot = slots.find((s) => s.label === out.book_slot);
+    try {
+      await db.batch([
+        db.prepare('DELETE FROM bookings WHERE lead_id = ?').bind(leadId),
+        db.prepare('INSERT INTO bookings (slot, lead_id, created_at) VALUES (?, ?, ?)').bind(slot.iso, leadId, now),
+      ]);
+      decided.booked = slot.label;
+      reply += `\n\n📅 ${SAY.booked[lang]} ${slot.label} IST`;
+    } catch {
+      // Another lead took this slot between our read and our insert.
+      decided.slot_taken = slot.label;
+      const free = slots.filter((s) => s !== slot);
+      reply = `${SAY.slotTaken[lang]}\n${free.map((s) => `• ${s.label}`).join('\n')}`;
     }
   }
   return done('model', reply, { decided, set });

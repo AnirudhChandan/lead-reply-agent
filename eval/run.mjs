@@ -69,9 +69,10 @@ const CASES = [
   ['Lead qualified over three messages, scored hot', async (lead) => {
     await say(lead, 'Hi, I am looking for a flat in Dehradun');
     await say(lead, 'A 3 BHK to live in with my family. My name is Priya.');
-    await say(lead, 'Budget is around 1.2 crore and we want to buy within 6 months. We live in Gurgaon right now.');
+    const r = await say(lead, 'Budget is around 1.2 crore and we want to buy within 6 months. We live in Gurgaon right now.');
     const { lead: l } = await info(lead);
     return [
+      ['no booking attempted', r.path === 'model' && !l.booked_slot && !/isn't free/.test(r.reply)],
       ['need = 3 BHK', /3\s*bhk/i.test(l.need ?? '')],
       ['budget = 1.2 crore', /1\.2/.test(l.budget ?? '')],
       ['timeline = 6 months', /6/.test(l.timeline ?? '')],

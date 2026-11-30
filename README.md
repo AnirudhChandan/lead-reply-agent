@@ -2,7 +2,7 @@
 
 **Try it:** [chat as a lead](https://lead-reply-agent.gta6-india.workers.dev) · [owner view](https://lead-reply-agent.gta6-india.workers.dev/owner)
 
-The business, Kafal Ridge Residences in Dehradun, is made up. Chats on the demo are public.
+The business, Kafal Ridge Residences in Dehradun, is made up. Chats on the demo are public. Code: this repo.
 
 ## What it does
 
@@ -52,18 +52,19 @@ Checked in this order, before the model is called, so most of them cost nothing:
 | Angry lead / asks for a person | Keywords hand off at once; the model catches the rest (eval case 11 has no keyword) |
 | Structured output | The model must return JSON matching `SCHEMA`. The same schema is checked again in code; a bad answer hands off instead of sending junk |
 | Facts only | Any rupee amount or percentage in the reply must appear in the facts file (or be the lead's own budget). Otherwise the reply is replaced with "I don't have a confirmed figure, shall I set up a call?" |
-| Bookings | The model can only pick a slot from the free list; code books it, and the database's unique slot stops double booking. The confirmation line is added by code, so it always matches the database |
+| Bookings | Each request's schema only allows `"none"` or a slot that is free right now, so the model can't make one up. Code does the booking, and the database's unique slot stops double booking. The confirmation line is added by code, so it always matches the database |
 | Logging | Every turn is saved in `turns`: what the agent saw, what it decided (including the model's raw JSON and cost) and what it sent. The owner page shows this under each reply |
 
 ## Eval results
 
 `npm run eval` starts a fresh local copy with an empty database and the real model, plays 20 scripted conversations, and writes [eval/results.md](eval/results.md).
 
-**Latest: 20/20 passed, 55 checks, about 230 neurons per run (free tier is 10,000 a day).**
+**Latest: 20/20 passed, 56 checks, about 240 neurons per run (free tier is 10,000 a day).**
 
-To be honest about the history: during building it was run five times, with results of 19, 20, 19, 20 and 20. Both failures were real bugs and were fixed:
+To be honest about the history: during building it was run six times, with results of 19, 20, 19, 20, 20 and 20. Three real bugs were found and fixed:
 - an English question that mentioned "Diwali" got a Hinglish reply, so the language rule now also comes last in the prompt;
-- "can I get a call?" was sometimes treated as "give me a human", so the prompt now says a call request means booking.
+- "can I get a call?" was sometimes treated as "give me a human", so the prompt now says a call request means booking;
+- a test chat on the live site showed the model writing `"none"` in the slot field, which the code read as a slot name. Now each request's schema only allows `"none"` or a slot that is free right now, and case 7 checks for it.
 
 The cases cover Hinglish and Hindi, prices missing from the facts, discount pushes, off-topic and legal questions, angry leads, two kinds of prompt injection, repeated deliveries, the rate limit, the message cap, and silent leads.
 

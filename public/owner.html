@@ -103,7 +103,7 @@ async function loadList() {
 function trail(turn) {
   const d = el('details', 'trail');
   const s = el('summary');
-  const flagged = turn.path !== 'model' || turn.decided.blocked_figures || turn.decided.slot_rejected;
+  const flagged = turn.path !== 'model' || turn.decided.blocked_figures || turn.decided.slot_taken;
   if (flagged) d.classList.add('flagged');
   s.append(el('b', '', 'Agent log: '), PATH[turn.path] ?? turn.path, turn.ms ? ` (${(turn.ms / 1000).toFixed(1)} s)` : '');
   d.append(s);
@@ -120,7 +120,7 @@ function trail(turn) {
     parts.push(newly.length ? `Noted ${newly.join('; ')}.` : 'No new details.');
     if (out.handoff !== 'none') parts.push(`Hand off (${REASON[out.handoff]?.toLowerCase()}).`);
     if (dec.booked) parts.push(`Booked ${dec.booked}.`);
-    if (dec.slot_rejected) parts.push(`Model picked “${dec.slot_rejected}”, which isn't a free slot, so it was rejected.`);
+    if (dec.slot_taken) parts.push(`${dec.slot_taken} was taken a moment earlier by another lead, so the free slots were offered instead.`);
     if (dec.blocked_figures) parts.push(`Reply had figures not in the facts (${dec.blocked_figures.join(', ')}), so it was replaced with a safe answer.`);
     if (dec.neurons) parts.push(`Cost: ${dec.neurons.toFixed(1)} neurons (free tier).`);
   } else {

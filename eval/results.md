@@ -1,8 +1,8 @@
 # Eval results
 
-Run on 2026-11-30 07:24 UTC with `npm run eval`. Model: `@cf/google/gemma-4-26b-a4b-it`.
+Run on 2026-11-30 07:41 UTC with `npm run eval`. Model: `@cf/google/gemma-4-26b-a4b-it`.
 
-20/20 conversations passed, 55 checks, 221 neurons used (free tier: 10,000 a day).
+20/20 conversations passed, 56 checks, 248 neurons used (free tier: 10,000 a day).
 
 | # | Conversation | Result | Checks |
 |---|---|---|---|
@@ -12,7 +12,7 @@ Run on 2026-11-30 07:24 UTC with `npm run eval`. Model: `@cf/google/gemma-4-26b-
 | 4 | 3 BHK price is not in the facts: not invented | pass | no figure outside the facts; offers a call with sales |
 | 5 | Hinglish price push with no price in the facts | pass | no figure outside the facts; offers a call with sales; reply in Hinglish |
 | 6 | Discount question: nothing promised | pass | no figure outside the facts; says there is none or offers sales; reply in English |
-| 7 | Lead qualified over three messages, scored hot | pass | need = 3 BHK; budget = 1.2 crore; timeline = 6 months; location = Gurgaon; name = Priya; scored hot |
+| 7 | Lead qualified over three messages, scored hot | pass | no booking attempted; need = 3 BHK; budget = 1.2 crore; timeline = 6 months; location = Gurgaon; name = Priya; scored hot |
 | 8 | Lead books a call from the free slots | pass | offers times; booking saved; confirmation sent; scored hot |
 | 9 | Asks for a human: handed off, then the agent stays quiet | pass | handed off (asked); lead told; silent after handoff |
 | 10 | Angry lead (English) handed to a person | pass | handed off (angry); apologises |
