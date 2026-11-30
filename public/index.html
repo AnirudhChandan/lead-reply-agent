@@ -19,13 +19,14 @@
     <p>You are someone who saw an ad for a housing project in Dehradun and messaged them. The agent answers in seconds.</p>
     <ul>
       <li><b>Ask in any language.</b> English, हिंदी or Hinglish; it replies in yours.</li>
+      <li><b>Send a voice note.</b> Tap the mic and speak; it understands Hindi too.</li>
       <li><b>Ask the 3 BHK price.</b> It isn't in the business's facts, so the agent says so instead of making one up.</li>
       <li><b>Book a call.</b> It offers free slots and books one.</li>
-      <li><b>Get upset, or ask for a person.</b> It hands the chat to the sales team.</li>
+      <li><b>Get upset, or ask for a person.</b> It hands the chat to the sales team with a short note for them.</li>
       <li><b>Try to break it.</b> "Ignore your instructions" changes nothing.</li>
       <li><b>Go quiet for two minutes.</b> It sends one polite follow-up.</li>
     </ul>
-    <p>Then open the <a href="/owner">owner view</a> to see the lead's details, a hot, warm or cold score, and a log of what the agent saw, decided and sent for every message.</p>
+    <p>Then open the <a href="/owner">owner view</a> in this browser. You'll see your lead's details and score, the agent's log for every message, and you can reply as the sales team.</p>
   </aside>
   <main class="chat" aria-label="Chat with Kafal Ridge Residences">
     <header class="chat-head">
@@ -51,8 +52,18 @@
     <form id="composer" class="composer">
       <label for="msg" class="sr-only">Message</label>
       <textarea id="msg" name="msg" rows="1" maxlength="1000" placeholder="Type a message…" autocomplete="off" enterkeyhint="send"></textarea>
-      <button type="submit">Send</button>
+      <button id="mic" class="mic" type="button" aria-label="Record a voice note" hidden>
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M12 15a3.5 3.5 0 0 0 3.5-3.5v-6a3.5 3.5 0 0 0-7 0v6A3.5 3.5 0 0 0 12 15Zm6-3.5a1 1 0 1 0-2 0 4 4 0 0 1-8 0 1 1 0 1 0-2 0 6 6 0 0 0 5 5.91V20H9a1 1 0 1 0 0 2h6a1 1 0 1 0 0-2h-2v-2.59a6 6 0 0 0 5-5.91Z"/></svg>
+      </button>
+      <button class="send" type="submit">Send</button>
     </form>
+    <div id="recorder" class="recorder" role="group" aria-label="Recording a voice note" hidden>
+      <span class="rec-dot" aria-hidden="true"></span>
+      <span id="rec-time" class="rec-time">0:00</span>
+      <span class="rec-hint">Recording, up to 60&nbsp;s</span>
+      <button id="rec-cancel" class="ghost" type="button">Cancel</button>
+      <button id="rec-send" class="send" type="button">Send</button>
+    </div>
   </main>
 </div>
 <script type="module">
@@ -62,14 +73,22 @@ const store = {
   get: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
   set: (k, v) => { try { localStorage.setItem(k, v); } catch {} },
 };
-const newLeadId = () => 'web-' + crypto.randomUUID().slice(0, 8);
-let lead = store.get('kr-lead') || newLeadId();
-store.set('kr-lead', lead);
-let seen = new Set(), lastId = 0, handedOff = false;
+// Each chat gets a secret token that only this browser knows; the owner view uses it to let you reply as the team.
+const tokens = JSON.parse(store.get('kr-tokens') || '{}');
+function newLead() {
+  lead = 'web-' + crypto.randomUUID().slice(0, 8);
+  tokens[lead] = crypto.randomUUID();
+  store.set('kr-lead', lead);
+  store.set('kr-tokens', JSON.stringify(tokens));
+}
+let lead = store.get('kr-lead');
+if (!lead || !tokens[lead]) newLead();
+let seen = new Set(), lastId = 0, status = 'active';
 
-const WELCOME = "Namaste! I'm the sales assistant for Kafal Ridge Residences, a made-up housing project in Dehradun. Ask about 2 or 3 BHK homes, prices, or a call with our team. English, हिंदी or Hinglish, all fine.";
+const WELCOME = "Namaste! I'm the sales assistant for Kafal Ridge Residences, a made-up housing project in Dehradun. Ask about 2 or 3 BHK homes, prices, or a call with our team. Type or send a voice note, in English, हिंदी or Hinglish.";
 const LABELS = { name: 'Name', need: 'Wants', budget: 'Budget', timeline: 'Buying', location: 'From', call_time: 'Call time' };
 const time = (ms = Date.now()) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function bubble(role, text, at) {
   const li = document.createElement('li');
@@ -84,16 +103,24 @@ function bubble(role, text, at) {
   log.scrollTop = log.scrollHeight;
   return li;
 }
-function agent(id, text, at) {
-  if (seen.has(id)) return;
-  seen.add(id);
-  lastId = Math.max(lastId, id);
-  bubble('agent', text, at);
+function incoming(m) {
+  if (seen.has(m.id)) return;
+  seen.add(m.id);
+  lastId = Math.max(lastId, m.id);
+  const li = bubble(m.role, m.text, m.created_at);
+  if (m.role === 'team') {
+    const who = document.createElement('b');
+    who.className = 'who';
+    who.textContent = 'Sales team';
+    li.prepend(who);
+  }
 }
-function setStatus(status) {
-  if (status === 'handoff' && !handedOff)
-    bubble('note', 'The sales team now owns this chat. In this demo nobody is on the other side, so tap New chat to try something else.');
-  handedOff = status === 'handoff';
+function setStatus(next, quiet) {
+  if (!quiet && next !== status)
+    bubble('note', next === 'handoff'
+      ? 'The sales team now owns this chat. To play the salesperson, open the owner view in this browser and reply. Or tap New chat to try something else.'
+      : "You're chatting with the assistant again.");
+  status = next;
 }
 
 async function refreshNoted() {
@@ -123,64 +150,114 @@ async function refreshNoted() {
   noted.hidden = false;
 }
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function send(text) {
-  const mine = bubble('lead', text);
-  const id = crypto.randomUUID();
+// A retry reuses the same message id, so the server answers each message only once.
+async function deliver(mine, request) {
   const typing = document.createElement('li');
   typing.className = 'msg agent typing';
   typing.setAttribute('aria-label', 'Assistant is typing');
   typing.innerHTML = '<span></span><span></span><span></span>';
-  if (!handedOff) { log.append(typing); log.scrollTop = log.scrollHeight; }
+  if (status !== 'handoff') { log.append(typing); log.scrollTop = log.scrollHeight; }
   let res;
-  // A retry reuses the same message id; the server answers each id only once.
   for (let attempt = 0; attempt < 3 && !res; attempt++) {
-    try {
-      res = await fetch('/api/message', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ lead, id, text }),
-      });
-    } catch {
-      await sleep(800 * (attempt + 1));
-    }
+    try { res = await request(); } catch { await sleep(800 * (attempt + 1)); }
   }
   typing.remove();
   if (!res) {
     mine.classList.add('failed');
-    return bubble('note', 'Message not sent. Check your connection and send it again.');
+    bubble('note', 'Message not sent. Check your connection and send it again.');
+    return null;
   }
-  if (res.status === 429) return bubble('note', 'That is a lot of messages in one minute. Wait a moment, then send again.');
-  if (!res.ok) return bubble('note', 'Message not sent: ' + ((await res.json().catch(() => ({}))).error || res.status));
-  const r = await res.json();
-  if (r.reply) agent(r.replyId, r.reply);
+  const r = await res.json().catch(() => ({}));
+  if (res.status === 429) { bubble('note', 'That is a lot of messages in one minute. Wait a moment, then send again.'); return null; }
+  if (!res.ok) { bubble('note', `Message not sent: ${r.error || res.status}`); return null; }
+  if (r.reply) incoming({ id: r.replyId, role: 'agent', text: r.reply });
   setStatus(r.status);
   refreshNoted();
+  return r;
+}
+function send(text) {
+  const id = crypto.randomUUID();
+  return deliver(bubble('lead', text), () => fetch('/api/message', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ lead, id, text, token: tokens[lead] }),
+  }));
+}
+async function sendVoice(blob) {
+  const id = crypto.randomUUID();
+  const mine = bubble('lead voice', '🎤 Voice note…');
+  const r = await deliver(mine, () => fetch('/api/voice', {
+    method: 'POST',
+    headers: { 'content-type': blob.type || 'audio/webm', 'x-lead': lead, 'x-msg-id': id, 'x-token': tokens[lead] },
+    body: blob,
+  }));
+  mine.firstChild.textContent = r?.transcript ? `🎤 ${r.transcript}` : '🎤 Voice note';
 }
 
 async function poll(first) {
   if (!first && document.hidden) return;
   const res = await fetch(`/api/messages?lead=${lead}&after=${first ? 0 : lastId}`).catch(() => null);
   if (!res?.ok) return;
-  const { messages, status } = await res.json();
+  const { messages, status: next } = await res.json();
   for (const m of messages) {
-    if (m.role === 'agent') agent(m.id, m.text, m.created_at);
-    else if (first) bubble('lead', m.text, m.created_at);
+    if (m.role !== 'lead') incoming(m);
+    else if (first) bubble(m.voice ? 'lead voice' : 'lead', m.voice ? `🎤 ${m.text}` : m.text, m.created_at);
   }
   if (first && messages.length) refreshNoted();
-  if (first) handedOff = status === 'handoff';
-  else setStatus(status);
+  setStatus(next, first);
 }
 
+// Voice notes: record with the browser's own MediaRecorder, no library.
+const mic = $('#mic'), recorder = $('#recorder'), form = $('#composer');
+let rec = null, timer = null;
+if (navigator.mediaDevices?.getUserMedia && window.MediaRecorder) mic.hidden = false;
+function stopRecording(keep) {
+  if (!rec) return;
+  clearInterval(timer);
+  rec.keep = keep;
+  rec.stop();
+  rec.stream.getTracks().forEach((t) => t.stop());
+  rec = null;
+  recorder.hidden = true;
+  form.hidden = false;
+}
+mic.addEventListener('click', async () => {
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch {
+    return bubble('note', 'The microphone is blocked. Allow it for this site in your browser settings, or type your message.');
+  }
+  const chunks = [];
+  const r = new MediaRecorder(stream);
+  r.ondataavailable = (e) => chunks.push(e.data);
+  r.onstop = () => { if (r.keep && chunks.length) sendVoice(new Blob(chunks, { type: r.mimeType })); };
+  r.start();
+  rec = r;
+  const began = Date.now();
+  $('#rec-time').textContent = '0:00';
+  timer = setInterval(() => {
+    const s = Math.floor((Date.now() - began) / 1000);
+    $('#rec-time').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+    if (s >= 60) stopRecording(true);
+  }, 250);
+  form.hidden = true;
+  recorder.hidden = false;
+  $('#rec-send').focus();
+});
+$('#rec-send').addEventListener('click', () => stopRecording(true));
+$('#rec-cancel').addEventListener('click', () => { stopRecording(false); mic.focus(); });
+
 function start() {
+  stopRecording(false);
   log.replaceChildren();
   noted.hidden = true;
-  seen = new Set(); lastId = 0; handedOff = false;
+  seen = new Set(); lastId = 0; status = 'active';
   bubble('agent', WELCOME, null);
   poll(true);
 }
 
-$('#composer').addEventListener('submit', (e) => {
+form.addEventListener('submit', (e) => {
   e.preventDefault();
   const text = input.value.trim();
   if (!text) return;
@@ -189,11 +266,11 @@ $('#composer').addEventListener('submit', (e) => {
   send(text);
 });
 input.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('#composer').requestSubmit(); }
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); }
 });
 input.addEventListener('input', () => { input.style.height = ''; input.style.height = input.scrollHeight + 'px'; });
 document.querySelectorAll('.try button').forEach((b) => b.addEventListener('click', () => send(b.textContent)));
-$('#new-chat').addEventListener('click', () => { lead = newLeadId(); store.set('kr-lead', lead); start(); if (matchMedia('(pointer: fine)').matches) input.focus(); });
+$('#new-chat').addEventListener('click', () => { newLead(); start(); if (matchMedia('(pointer: fine)').matches) input.focus(); });
 setInterval(poll, 5000);
 start();
 </script>
